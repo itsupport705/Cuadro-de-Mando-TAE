@@ -269,9 +269,9 @@ const CONFIG = {
     summary: items => {
       const total = items.length;
       const plazas = sumCol(items, 'Total Plazas');
-      const renueva = items.filter(it => it['TRIGGER']==='RENUEVA').length;
-      const reserva = items.filter(it => it['TRIGGER']==='RESERVA').length;
-      const nuevos = items.filter(it => !it['TRIGGER'] || it['TRIGGER'].trim()==='').length;
+      const renueva = items.filter(it => it['Campaña']==='RENUEVA').length;
+      const reserva = items.filter(it => it['Campaña']==='RESERVA').length;
+      const nuevos = items.filter(it => !it['Campaña'] || it['Campaña'].trim()==='').length;
       return [
         {label:'Total plazas', value: plazas},
         {label:'Familias en el tablero', value: total},
@@ -282,7 +282,7 @@ const CONFIG = {
     },
     filterCols: [
       {key:'Asesor', title:'Asesor'},
-      {key:'TRIGGER', title:'Trigger'},
+      {key:'Campaña', title:'Campaña'},
       {key:'Estado', title:'Estado'},
       {key:'Curso al que pasa', title:'Curso al que pasa'},
       {key:'Servicio', title:'Servicio'},
@@ -294,9 +294,9 @@ const CONFIG = {
     pies: [
       {title:'Por asesor', col:'Asesor', sumCol:'Total Plazas', carteraCompare:true},
       {title:'Por estado', col:'Estado', sumCol:'Total Plazas'},
-      {title:'Renueva vs. reserva', col:'TRIGGER', sumCol:'Total Plazas'},
+      {title:'Renueva vs. reserva', col:'Campaña', sumCol:'Total Plazas'},
     ],
-    tableCols: ['Elemento','Asesor','TRIGGER','Estado','Curso al que pasa','Servicio','Centro','Semana de entrada','Total Plazas'],
+    tableCols: ['Elemento','Asesor','Campaña','Estado','Curso al que pasa','Servicio','Centro','Semana de entrada','Total Plazas'],
     metricCol: 'Total Plazas',
     kpiPlazas:'kpi-r-plazas', kpiItems:'kpi-r-items',
     filtersEl:'filters-renueva', contentEl:'content-renueva', piesEl:'pies-renueva', summaryEl:'summary-renueva'
@@ -486,7 +486,12 @@ async function fetchBoard(boardId){
 
   return allItems.map(it => {
     const row = { Elemento: it.name, Grupo: it.group ? it.group.title : '' };
-    it.column_values.forEach(cv => { const title = colTitleById[cv.id]; if(title) row[title] = cv.text || ''; });
+    it.column_values.forEach(cv => {
+      const title = colTitleById[cv.id];
+      if(!title) return;
+      row[title] = cv.text || '';
+      if(/^campa[nñ]a$/i.test(title.trim())) row['Campaña'] = cv.text || '';
+    });
     return row;
   });
 }
@@ -588,7 +593,7 @@ function computeCrossover(aItemsRaw){
       crossover.push({
         name: it['Elemento'], email: e,
         responsableAtaque: it['Responsable']||'', estadoAtaque: it['Estado']||'',
-        estadoRenueva: r['Estado']||'', triggerRenueva: r['TRIGGER']||''
+        estadoRenueva: r['Estado']||'', campanaRenueva: r['Campaña']||''
       });
     }
   });
@@ -603,9 +608,9 @@ function renderCrossover(){
     return;
   }
   let html = `<div style="font-size:12px; color:var(--muted); font-family:'Courier New',monospace; margin-bottom:8px;">${list.length} lead(s) contactado(s) en Ataque que ya están en el proceso de Reserva/Renueva.</div>`;
-  html += '<div class="table-wrap"><table><thead><tr><th>Lead</th><th>Responsable (Ataque)</th><th>Estado (Ataque)</th><th>Estado (Reserva/Renueva)</th><th>Trigger</th></tr></thead><tbody>';
+  html += '<div class="table-wrap"><table><thead><tr><th>Lead</th><th>Responsable (Ataque)</th><th>Estado (Ataque)</th><th>Estado (Reserva/Renueva)</th><th>Campaña</th></tr></thead><tbody>';
   list.forEach(c => {
-    html += `<tr><td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.responsableAtaque)}</td><td>${escapeHtml(c.estadoAtaque)}</td><td>${escapeHtml(c.estadoRenueva)}</td><td>${escapeHtml(c.triggerRenueva)}</td></tr>`;
+    html += `<tr><td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.responsableAtaque)}</td><td>${escapeHtml(c.estadoAtaque)}</td><td>${escapeHtml(c.estadoRenueva)}</td><td>${escapeHtml(c.campanaRenueva)}</td></tr>`;
   });
   html += '</tbody></table></div>';
   el.innerHTML = html;
@@ -760,30 +765,37 @@ function renderResponseTime(){
   if(!sumEl || !lateEl) return;
 
   const TIME_COL = 'Seguimiento del tiempo';
-  const items = STATE.renueva.items;
-  const withTime = items.map(it => ({ it, secs: parseTrackedSeconds(it[TIME_COL]) })).filter(x => x.secs > 0);
+  const items = STATE.renueva.items; // todas las líneas del tablero: leads, formularios completados y demás subgrupos
+  const all = items.map(it => ({ it, secs: parseTrackedSeconds(it[TIME_COL]) }));
+  const withTime = all.filter(x => x.secs > 0);
+  const pending = all.filter(x => x.secs === 0);
 
-  if(withTime.length === 0){
-    sumEl.innerHTML = '<div class="loading">Ningún lead tiene todavía tiempo registrado en "Seguimiento del tiempo".</div>';
+  if(all.length === 0){
+    sumEl.innerHTML = '<div class="loading">No hay leads en el tablero.</div>';
     lateEl.innerHTML = '';
     return;
   }
 
-  const secsArr = withTime.map(x=>x.secs).sort((a,b)=>a-b);
-  const avg = secsArr.reduce((a,b)=>a+b,0)/secsArr.length;
-  const median = secsArr[Math.floor(secsArr.length/2)];
-  const min = secsArr[0];
-  const max = secsArr[secsArr.length-1];
+  let avg=0, median=0, min=0, max=0;
+  if(withTime.length){
+    const secsArr = withTime.map(x=>x.secs).sort((a,b)=>a-b);
+    avg = secsArr.reduce((a,b)=>a+b,0)/secsArr.length;
+    median = secsArr[Math.floor(secsArr.length/2)];
+    min = secsArr[0];
+    max = secsArr[secsArr.length-1];
+  }
 
   sumEl.innerHTML = `<div class="summary-row">
-    <div class="kpi"><div class="num">${withTime.length}</div><div class="label">Leads gestionados (con tiempo &gt; 0)</div></div>
+    <div class="kpi"><div class="num">${all.length}</div><div class="label">Total leads (todo el tablero)</div></div>
+    <div class="kpi"><div class="num">${withTime.length}</div><div class="label">Con tiempo registrado</div></div>
+    <div class="kpi"><div class="num">${pending.length}</div><div class="label">Sin tiempo registrado todavía</div></div>
     <div class="kpi"><div class="num">${formatSecondsHuman(Math.round(avg))}</div><div class="label">Tiempo medio de respuesta</div></div>
     <div class="kpi"><div class="num">${formatSecondsHuman(median)}</div><div class="label">Mediana</div></div>
     <div class="kpi"><div class="num">${formatSecondsHuman(min)}</div><div class="label">Mínimo</div></div>
     <div class="kpi"><div class="num">${formatSecondsHuman(max)}</div><div class="label">Máximo</div></div>
   </div>`;
 
-  const late = withTime.filter(x => x.secs > 86400).sort((a,b)=>b.secs-a.secs);
+  const late = all.filter(x => x.secs > 86400).sort((a,b)=>b.secs-a.secs);
   if(late.length === 0){
     lateEl.innerHTML = '<div class="loading">Ningún lead supera las 24h sin respuesta. 🎉</div>';
     return;
